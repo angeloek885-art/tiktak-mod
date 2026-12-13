@@ -10,6 +10,91 @@ jobs:
           if [ -d "tiktak" ] && [ -f "tiktak/build.gradle" ]; then
             cp -r tiktak/. .
           fi
+          rm -rf src/main/java src/client/java
+          mkdir -p src/main/java/com/tiktak src/client/java/com/tiktak
+          cat << 'EOF' > src/main/java/com/tiktak/TikTakMod.java
+          package com.tiktak;
+
+          import net.fabricmc.api.ModInitializer;
+          import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+          import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+          import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+          import net.minecraft.core.Registry;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.sounds.SoundEvent;
+          import net.minecraft.sounds.SoundSource;
+          import net.minecraft.world.item.SwordItem;
+
+          public class TikTakMod implements ModInitializer {
+              public static final String MOD_ID = "tiktak";
+              public static final ResourceLocation TIKTAK_SOUND_ID = new ResourceLocation(MOD_ID, "tiktak");
+              public static final SoundEvent TIKTAK_SOUND_EVENT = SoundEvent.createVariableRangeEvent(TIKTAK_SOUND_ID);
+              public static final ResourceLocation SHOW_RABBIT_PACKET = new ResourceLocation(MOD_ID, "show_rabbit");
+
+              @Override
+              public void onInitialize() {
+                  Registry.register(BuiltInRegistries.SOUND_EVENT, TIKTAK_SOUND_ID, TIKTAK_SOUND_EVENT);
+
+                  ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
+                      if (damageSource.getEntity() instanceof ServerPlayer player) {
+                          if (player.getMainHandItem().getItem() instanceof SwordItem) {
+                              player.level().playSound(
+                                  null,
+                                  entity.blockPosition(),
+                                  TIKTAK_SOUND_EVENT,
+                                  SoundSource.PLAYERS,
+                                  1.0f,
+                                  1.0f
+                              );
+                              ServerPlayNetworking.send(player, SHOW_RABBIT_PACKET, PacketByteBufs.empty());
+                          }
+                      }
+                  });
+              }
+          }
+          EOF
+
+          cat << 'EOF' > src/client/java/com/tiktak/TikTakClient.java
+          package com.tiktak;
+
+          import com.mojang.blaze3d.systems.RenderSystem;
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+          import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+          import net.minecraft.resources.ResourceLocation;
+
+          public class TikTakClient implements ClientModInitializer {
+              private static final ResourceLocation RABBIT_TEXTURE = new ResourceLocation(TikTakMod.MOD_ID, "textures/gui/white_rabbit.png");
+              private static final long DURATION_MS = 10000L;
+              private static long endTime = 0L;
+
+              @Override
+              public void onInitializeClient() {
+                  ClientPlayNetworking.registerGlobalReceiver(TikTakMod.SHOW_RABBIT_PACKET, (client, handler, buf, responseSender) -> {
+                      client.execute(() -> endTime = System.currentTimeMillis() + DURATION_MS);
+                  });
+
+                  HudRenderCallback.EVENT.register((guiGraphics, tickDelta) -> {
+                      long remaining = endTime - System.currentTimeMillis();
+                      if (remaining <= 0) return;
+
+                      int width = guiGraphics.guiWidth();
+                      int height = guiGraphics.guiHeight();
+
+                      float progress = (float) remaining / DURATION_MS;
+                      float alpha = Math.min(0.65f, progress * 0.65f);
+
+                      RenderSystem.enableBlend();
+                      guiGraphics.setColor(1.0f, 1.0f, 1.0f, alpha);
+                      guiGraphics.blit(RABBIT_TEXTURE, 0, 0, 0, 0, width, height, width, height);
+                      guiGraphics.setColor(1.0f, 1.0f, 1.0f, 1.0f);
+                      RenderSystem.disableBlend();
+                  });
+              }
+          }
+          EOF
       - uses: actions/setup-java@v4
         with:
           java-version: '25'
